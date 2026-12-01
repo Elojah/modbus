@@ -11,6 +11,11 @@ Packages: `modbus`, the root (`Client`, `Transport`s, `Serve`/`ServeRTU`, `Handl
 `Handler` and a `Transport` failing on demand), `record` (`Entry` and its text, `Recorder`, `Replayer`) and
 `examples/`. `fault` and `record` import `modbus`, which imports nothing from the module.
 
+Commands: `cmd/modbusd` (holds a device's connection, serves it on a unix socket) and `cmd/modbus` (its client, for
+pipelines with `../alarm` and `../multicast`), each a module nested in this one, with pflag and x/sys, and a `replace`
+to the working tree, so that the library's go.mod lists no dependency. Their `cli.go` and `main.go` follow
+`../alarm/cmd/alarm`'s. `modbus` does not import the library: it speaks the wire only.
+
 ## Commands
 
 ```sh
@@ -21,7 +26,10 @@ make fuzz                           # each fuzz target for FUZZ_TIME (30s)
 make bench                          # BENCH=regexp
 make benchcmp                       # main (BENCH_BASE) vs the working tree, with benchstat
 make tinygo                         # tinygo-test, tinygo-run (examples, output checked), tinygo-build (Pico)
+make install                        # modbusd and modbus, in GOBIN
 ```
+
+`tidy`, `lint` and `test` loop over the command modules (`CMDS`) too; `go test ./...` from the root skips them.
 
 Lint (`.golangci.yml`) is `default: all` minus a disable list, tests included. Mind `nlreturn`, `paralleltest`
 (`t.Parallel()` first), `err113`, `godot`, `funcorder` (exported methods first), `exhaustive` (a switch on an enum
@@ -60,6 +68,17 @@ with a pinned golangci-lint in `./bin`.
   waits until its timeout (`wait`), measured from the request's start (`newBoundFrom`), and drops a response later
   than it. It reads the clock twice per request, only with a timeout, and takes a timer only when silent: no
   allocation, ~100ns, which `BenchmarkClientReadRegisters` covers, through a Loopback.
+- **The wire between `modbus` and `modbusd` is a line each way**: `UNIT FUNCTION ADDRESS QUANTITY|VALUE...`, answered
+  `ok VALUE...` or `err TEXT`, every line answered, malformed ones too, in order, so that both stay in step. modbusd's
+  package doc is its spec. Functions 5 and 6 stay apart from 15 and 16, as in `Client`.
+- **A serial port is opened `O_NONBLOCK`, set through `SyscallConn`, with `VMIN` 1** (`openSerial`): `Fd` makes it
+  blocking, and `VMIN` 0 makes a read with nothing to read return 0 bytes, which Go takes for EOF. `TestOpenSerial`
+  runs RTU over a pty, which clears `PARENB` whatever is set.
+- **`reopen` opens the port again on the port's errors only** (`deviceErrors`): not on a timeout, which a unit not on
+  the line gives, nor on an exception or a bad frame, so that a gateway's connection does not churn. A request queued
+  behind the failed one gets `ErrClosed`, unsent, and goes once more on the new port.
+- **`modbus` writes each answer in one `Write`, at once**, so that the next command in the pipe gets it as it comes. A
+  failed request writes nothing to stdout.
 - **A `Replayer`'s log time never goes back** (`advance`), and its state before an entry is the first one's (`apply`ed
   backwards in `NewReplayer`). Only answered entries set values, only reads' exceptions set codes.
 
@@ -75,7 +94,9 @@ with a pinned golangci-lint in `./bin`.
 
 ## Tests
 
-- External test packages only (`_test`); `export_test.go` exports the CRC.
+- External test packages only (`_test`); `export_test.go` exports the CRC. The commands' tests are package `main`, as
+  `../alarm`'s, through `run` with injected IO, over real unix sockets in `os.MkdirTemp` directories: `t.TempDir`'s
+  paths, named for the test, may pass sun_path's 108 bytes.
 - RTU and timing tests run in `synctest` bubbles, over a `net.Pipe` (deadlines) and a `uart` (polling): `ports()`
   runs a test over both. TCP tests use real sockets on 127.0.0.1:0 and are `//go:build !tinygo`: TinyGo's net has no
   `ListenConfig.Listen`, and its listeners report port 0.

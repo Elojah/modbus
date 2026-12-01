@@ -17,8 +17,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-          # The module has no dependency, so no go.sum.
-          cache-dependency-path: go.mod
+          # The library has no dependency, so no go.sum: the commands, nested modules, have theirs.
+          cache-dependency-path: |
+            go.mod
+            cmd/*/go.sum
 
       # Pinned, so that lint results are the same locally and in CI. The Makefile uses ./bin/golangci-lint when present.
       - name: Install golangci-lint

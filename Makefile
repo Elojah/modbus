@@ -14,6 +14,10 @@ BENCH_FLAGS        = -run '^$$' -bench '$(BENCH)' -benchmem
 FUZZ_TIME         ?= 30s
 FUZZ_TARGETS       = .:FuzzServe .:FuzzClient .:FuzzServeRTU .:FuzzServeTCP ./record:FuzzEntry
 
+# The commands, each a module nested in this one, so that the library's go.mod lists no dependency. tidy, lint and test
+# cover them too, but not TinyGo: they run on Linux, next to the devices' serial ports.
+CMDS               = cmd/modbusd cmd/modbus
+
 # The packages tinygo-test covers, the examples tinygo-run and tinygo-build cover, and the board tinygo-build targets.
 # tinygo-run skips 01-registers, which serves TCP on 127.0.0.1:0: TinyGo's listeners report port 0, not the one taken.
 TINYGO             = tinygo
@@ -40,9 +44,10 @@ all: check
 
 # Tidy
 .PHONY: tidy
-tidy: ## Run go mod tidy
+tidy: ## Run go mod tidy, in the library and each command
 	$(info $(M) running go mod tidy) @
 	$Q $(GO) mod tidy
+	$Q for m in $(CMDS); do (cd $$m && $(GO) mod tidy) || exit 1; done
 
 # Check
 .PHONY: check
@@ -50,9 +55,10 @@ check: lint test ## Run lint and tests
 
 # Lint
 .PHONY: lint
-lint: ## Run golangci-lint
+lint: ## Run golangci-lint, on the library and each command
 	$(info $(M) running $(GOLINT))
 	$Q $(GOLINT) run
+	$Q for m in $(CMDS); do (cd $$m && $(GOLINT) run) || exit 1; done
 
 # Test
 .PHONY: test
@@ -61,6 +67,13 @@ lint: ## Run golangci-lint
 test: ## Run tests with race detector, shuffled, with GOMAXPROCS 1 and 4, and each benchmark once
 	$(info $(M) running go test) @
 	$Q $(GO) test -cover -race -shuffle=on -cpu 1,4 -v -bench . -benchtime 1x ./...
+	$Q for m in $(CMDS); do (cd $$m && $(GO) test -cover -race -shuffle=on -cpu 1,4 -v -bench . -benchtime 1x ./...) || exit 1; done
+
+# Install
+.PHONY: install
+install: ## Install the commands, modbusd and modbus, in GOBIN
+	$(info $(M) running go install) @
+	$Q for m in $(CMDS); do $(GO) install -C $$m . || exit 1; done
 
 # Fuzz
 .PHONY: fuzz

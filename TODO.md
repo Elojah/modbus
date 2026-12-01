@@ -7,8 +7,8 @@ test, and a performance change with `benchstat` against `main` (`make benchcmp`)
 
 ## Short-term: small, no new invariant
 
-- [ ] Document a Linux serial port in the README: `os.OpenFile` on `/dev/ttyUSB0`, whose reads take deadlines, and
-  termios for the baud rate and parity, or a library such as go.bug.st/serial with a short read timeout.
+- [x] Document a Linux serial port in the README: `os.OpenFile` on `/dev/ttyUSB0`, whose reads take deadlines, and
+  termios for the baud rate and parity, as `modbusd`'s `openSerial` does.
 - [ ] An example each for `fault` and `record` against a `Memory`: their examples stayed in sunspec, with its
   simulator.
 

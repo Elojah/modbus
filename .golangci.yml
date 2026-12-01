@@ -143,6 +143,9 @@ linters:
       line-length: 180
     cyclop:
       max-complexity: 30
+    gomoddirectives:
+      # The commands, in cmd/, are modules nested in this one, which build against the working tree.
+      replace-local: true
   exclusions:
     warn-unused: true
     rules:

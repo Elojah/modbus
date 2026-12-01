@@ -10,6 +10,8 @@ A Modbus client and server in Go, over TCP, RTU on a serial line, and RTU over T
 - **Testing without hardware**: `Memory`, a device in memory, `fault`, a device and a link failing as in the field,
   and `record`, a real device recorded, then replayed.
 - **TinyGo**: runs on a microcontroller, RTU included.
+- **Commands**: `modbusd` holds a device's connection open, and `modbus` reads and writes through it, a line at a time,
+  in a pipeline.
 - No dependency: the standard library only.
 
 It started as the Modbus stack of [sunspec](https://github.com/elojah/sunspec).
@@ -66,6 +68,12 @@ registers "40001": when reads come back shifted by one, that is why.
 Each request is bounded by its `ctx`, and by `WithTimeout`, 1 s by default, after which it fails with
 `context.DeadlineExceeded`. A transport sends one request at a time and retries none, since a write may not be safe to
 repeat. An RTU port's `Read` must take deadlines, or return at once when no byte came, so that a request can time out.
+
+On Linux, a serial port is an `os.File` opened with `O_NONBLOCK`, which puts it in Go's poller so that its reads take
+deadlines, then set raw with termios, for its baud rate and parity. `modbusd` does so, in
+[`openSerial`](cmd/modbusd/serial_linux.go), with `golang.org/x/sys/unix`. Two traps: `Fd` makes the file blocking
+again, so set termios through `SyscallConn`, and `VMIN` must be 1, since with 0 a read with nothing to read returns 0
+bytes, which Go takes for the end of the file.
 
 ## Server
 
@@ -145,6 +153,47 @@ client := modbus.NewClient(modbus.NewLoopback(record.NewReplayer(entries)))
 | `context.DeadlineExceeded` | No response before the timeout. |
 | `modbus.ErrNoResponse` | Returned by a `Handler`, to answer nothing. |
 | `*record.EntryError` | A line that is not an `Entry`. Matches `record.ErrInvalid`. |
+
+## Commands
+
+`modbusd` holds a device's connection open, and serves it to local clients on a unix socket: many devices take one TCP
+connection at a time, and a serial line carries one request at a time. `modbus` reads and writes through it, once, or
+with `--lines` once per line of standard input, over one connection, so that it fits in a pipeline with
+[alarm](https://github.com/elojah/alarm), which writes a line at each time of a schedule, and
+[multicast](https://github.com/elojah/multicast), which fans lines out and sums them up.
+
+```sh
+make install                                    # modbusd and modbus, in GOBIN
+
+modbusd 192.168.1.10 &                          # Modbus TCP, on port 502
+# modbusd -b 19200 --parity none /dev/ttyUSB0   # RTU on a serial port, on Linux
+# modbusd --rtu 192.168.1.20:4001               # RTU over TCP, to a serial-to-Ethernet gateway
+
+modbus read input 30775 2                       # 2 input registers from 30775, once, such as 0 1500
+modbus write holding 100 42                     # with function 6, or 16 with -m
+echo 42 | modbus write -l holding 100           # the values each line holds
+# Every 2 s, each reading after its time, logged, and the median power each minute.
+alarm ring --every 2s | modbus read -lp holding 40000 2 | multicast tee -e 'gzip > meter.log.gz'
+alarm ring --every 2s | modbus read -l input 30775 | multicast quantile -q 0.5 --interval 1m
+```
+
+A client writes one request per line: the unit, the function code, the address, then the quantity to read or the
+values to write. `modbusd` answers each with a line, in order: `ok` then the values, registers in decimal and bits as 0
+or 1, or `err` then what failed. Anything that writes lines talks to it:
+
+```sh
+$ echo '1 3 40000 2' | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/modbus.sock
+ok 4660 22136
+```
+
+- `modbusd` listens on `-s PATH`, `$MODBUS_SOCKET`, or `modbus.sock` in `$XDG_RUNTIME_DIR`: one per device, each on
+  its own socket. Over TCP it dials again after a failure, and over RTU it opens the port again once the port failed,
+  such as a USB adapter unplugged, but not after a timeout, which a unit not on the line gives too. Each request is
+  bounded by `--timeout`, 1 s by default, its wait for the others' included.
+- `modbus` keeps its connection to `modbusd` from one line to the next, and dials again after one failed, so that
+  `modbusd` restarting costs one request, not the pipeline. A request that failed writes nothing to standard output,
+  is reported on standard error, and makes the exit status 1. Each answer is written at once, a line at a time.
+- Both are modules nested in this one, with their own dependencies, pflag and x/sys, so that the library has none.
 
 ## TinyGo
 
