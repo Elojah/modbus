@@ -34,7 +34,7 @@ jobs:
     # Pinned, like golangci-lint. The image runs as its user tinygo, which cannot write the runner's files: actions
     # need root.
     container:
-      image: tinygo/tinygo:0.43.0
+      image: tinygo/tinygo:0.45.0
       options: --user root
     # The checkout belongs to another user than the container's, so git refuses it and Go fails to stamp the VCS.
     env:
